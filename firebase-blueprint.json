@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile information with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["admin", "owner", "tenant"] },
+        "displayName": { "type": "string" },
+        "phone": { "type": "string" },
+        "upiId": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["uid", "email", "role", "displayName", "createdAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "A property listing (room, PG, flat, studio, or house) listed by an owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "location": {
+          "type": "object",
+          "properties": {
+            "city": { "type": "string" },
+            "area": { "type": "string" },
+            "lat": { "type": "number" },
+            "lng": { "type": "number" }
+          }
+        },
+        "address": { "type": "string" },
+        "price": { "type": "number" },
+        "type": { "type": "string", "enum": ["room", "pg", "flat", "studio", "house"] },
+        "amenities": { "type": "array", "items": { "type": "string" } },
+        "images": { "type": "array", "items": { "type": "string" } },
+        "isAvailable": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "ownerId", "title", "location", "address", "price", "type", "isAvailable", "status", "createdAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "A room booking record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "cancelled", "completed"] },
+        "amount": { "type": "number" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "propertyId", "tenantId", "ownerId", "startDate", "endDate", "status", "amount", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "Metadata for a direct messaging conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "participants": { "type": "array", "items": { "type": "string" } },
+        "lastMessage": { "type": "string" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "participants", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A single message within a chat.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "receiverId": { "type": "string" },
+        "content": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "read": { "type": "boolean" }
+      },
+      "required": ["id", "chatId", "senderId", "receiverId", "content", "timestamp", "read"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "A tenant review for a property.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "propertyId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "propertyId", "tenantId", "rating", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profiles. Accessible by owner and admin."
+    },
+    "/properties/{propertyId}": {
+      "schema": "Property",
+      "description": "Property listings. Publicly searchable."
+    },
+    "/bookings/{bookingId}": {
+      "schema": "Booking",
+      "description": "Private bookings. Accessible by tenant and owner."
+    },
+    "/chats/{chatId}": {
+      "schema": "Chat",
+      "description": "Chat sessions between tenants and owners."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": "Message",
+      "description": "Individual messages in a chat."
+    },
+    "/properties/{propertyId}/reviews/{reviewId}": {
+      "schema": "Review",
+      "description": "Property reviews."
+    },
+    "/admins/{userId}": {
+      "schema": { "type": "object", "properties": { "role": { "type": "string", "enum": ["admin"] } } },
+      "description": "Admin privileges marker."
+    }
+  }
+}

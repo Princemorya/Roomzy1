@@ -1,0 +1,139 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() { return request.auth != null; }
+    function isValidId(id) { 
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.]+$'); 
+    }
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isAdmin() { 
+      return isSignedIn() && (
+        request.auth.token.email == 'pmconsultancy2024@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isBookingParticipant(bookingData) {
+      return isSignedIn() && (request.auth.uid == bookingData.tenantId || request.auth.uid == bookingData.ownerId);
+    }
+
+    // --- Entity Validations ---
+    function isValidUser(data) {
+      let requiredFields = ['uid', 'email', 'role', 'displayName', 'createdAt'];
+      return data.keys().hasAll(requiredFields) &&
+             data.keys().size() <= 15 &&
+             data.uid == request.auth.uid &&
+             data.email == request.auth.token.email &&
+             data.role in ['admin', 'owner', 'tenant'] &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             data.createdAt is number;
+    }
+
+    function isValidProperty(data) {
+      let requiredFields = ['ownerId', 'title', 'location', 'address', 'price', 'type', 'isAvailable', 'status', 'createdAt'];
+      return data.keys().hasAll(requiredFields) &&
+             data.keys().size() <= 25 &&
+             data.ownerId == request.auth.uid &&
+             data.title is string && data.title.size() <= 100 &&
+             data.price is number && data.price >= 0 &&
+             data.type in ['room', 'pg', 'flat', 'studio', 'house'] &&
+             data.status in ['active', 'inactive'] &&
+             data.isAvailable is bool &&
+             data.createdAt is number &&
+             data.location is map && data.location.city is string &&
+             (data.get('images', []) is list) &&
+             (data.get('amenities', []) is list);
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll(['propertyId', 'tenantId', 'ownerId', 'startDate', 'endDate', 'status', 'amount', 'createdAt']) &&
+             data.keys().size() <= 14 &&
+             data.tenantId == request.auth.uid &&
+             data.status in ['pending', 'confirmed', 'cancelled', 'completed'] &&
+             data.amount is number && data.amount >= 0;
+    }
+
+    // --- Collections ---
+
+    // Users Collection
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && (request.auth.uid == userId) && isValidUser(incoming());
+      allow update: if isSignedIn() && (
+        (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'upiId', 'bio', 'photoURL']) && isValidUser(incoming())) ||
+        isAdmin()
+      );
+    }
+
+    // Properties Collection
+    match /properties/{propertyId} {
+      allow read: if true;
+      allow create: if isSignedIn() && isValidProperty(incoming()) && isValidId(propertyId);
+      allow update: if isSignedIn() && (
+        (isOwner(existing().ownerId) && isValidProperty(incoming()) && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'location', 'address', 'price', 'type', 'amenities', 'images', 'isAvailable', 'status'])
+        )) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin() || (isSignedIn() && isOwner(existing().ownerId));
+    }
+
+    // Bookings Collection
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && (isBookingParticipant(resource.data) || isAdmin());
+      allow list: if isSignedIn() && (isBookingParticipant(resource.data) || isAdmin());
+      allow create: if isSignedIn() && isValidBooking(incoming()) && isValidId(bookingId) && 
+                      exists(/databases/$(database)/documents/properties/$(incoming().propertyId));
+      allow update: if isSignedIn() && (
+        // Tenant can cancel
+        (request.auth.uid == existing().tenantId && incoming().status == 'cancelled' && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['status']) && existing().status == 'pending') ||
+        // Owner can confirm/complete
+        (request.auth.uid == existing().ownerId && incoming().status in ['confirmed', 'completed', 'cancelled'] && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['status'])) ||
+        isAdmin()
+      );
+    }
+
+    // Chats Collection
+    match /chats/{chatId} {
+      allow get: if isSignedIn() && (request.auth.uid in resource.data.participants || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.participants || isAdmin());
+      allow create: if isSignedIn() && incoming().participants.size() == 2 && request.auth.uid in incoming().participants;
+      allow update: if isSignedIn() && (request.auth.uid in existing().participants && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'updatedAt']));
+    }
+
+    // Messages Subcollection
+    match /chats/{chatId}/messages/{messageId} {
+      allow read: if isSignedIn() && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants || isAdmin());
+      allow create: if isSignedIn() && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants) &&
+                      incoming().senderId == request.auth.uid && isValidId(messageId);
+    }
+
+    // Reviews Collection
+    match /properties/{propertyId}/reviews/{reviewId} {
+      allow read: if true;
+      allow create: if isSignedIn() && incoming().tenantId == request.auth.uid && isValidId(reviewId);
+      allow update: if isSignedIn() && (request.auth.uid == resource.data.tenantId || isAdmin());
+    }
+
+    // Admins Collection (Markers)
+    match /admins/{userId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && (
+        request.auth.token.email == 'pmconsultancy2024@gmail.com' || 
+        isAdmin() ||
+        (request.auth.uid == userId && get(/databases/$(database)/documents/users/$(userId)).data.role == 'admin')
+      );
+    }
+  }
+}
